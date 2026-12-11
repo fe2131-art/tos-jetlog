@@ -1,0 +1,231 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Jetlog image
+    # (pbogre/jetlog on Docker
+    # Hub, the upstream author's
+    # own image), version-pinned
+    # to the 1.2 tag for amd64
+    # and arm64 (verified from
+    # the Docker Hub API), not
+    # latest. The image is
+    # bundled unmodified.
+    # Jetlog is GPL-2.0 licensed
+    # (upstream LICENSE bundled
+    # verbatim as
+    # upstream-LICENSE.txt), and
+    # the Jetlog name is a
+    # trademark of its owner
+    # (see the .lang, disclosed
+    # in all 26 languages). It is
+    # a personal flight tracker
+    # and viewer in one
+    # container: record flights,
+    # see them on a world map
+    # and in statistics, import
+    # and export CSV/iCal. No
+    # external database is
+    # needed; flights and users
+    # are kept in the bundled
+    # SQLite database, and the
+    # airport/airline reference
+    # data ships in the image.
+    image: pbogre/jetlog:1.2
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The app data folder's
+    # data/ subfolder is mounted
+    # at /data (DATA_PATH) and
+    # holds jetlog.db; the
+    # config/ subfolder is
+    # mounted at /config and
+    # holds only
+    # initial-password.txt and
+    # secret-key.txt (generated
+    # on first start, see below).
+    # Privacy: anyone who can
+    # read the app data folder
+    # can read your flight
+    # records and those files;
+    # protect and back it up.
+    # Deleting the app data
+    # folder deletes them
+    # (disclosed in all 26
+    # languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+      - /Volume1/DockerAppData/__APP_ID__/config:/config
+    # Web interface (3000 inside
+    # the container, Jetlog's own
+    # listening port) at
+    # http://<NAS>:18569/. Log
+    # in as user "admin" with
+    # the random password in
+    # config/initial-password.txt
+    # in the app data folder
+    # (generated on first start,
+    # see below; the upstream
+    # default admin/admin never
+    # takes effect), then change
+    # it in Settings. The HTTP
+    # is unencrypted, so use it
+    # only on a trusted LAN and
+    # never expose it to the
+    # internet (see the .lang,
+    # disclosed in all 26
+    # languages). Only this one
+    # host port is published.
+    ports:
+      - "18569:3000"
+    # No credential is packaged:
+    # the wrapper below
+    # generates a random
+    # SECRET_KEY and the initial
+    # admin password on first
+    # start and keeps them in
+    # /config (mode 600), never
+    # written in this file.
+    # AUTH_HEADER is deliberately
+    # not set, so header-based
+    # authentication bypass is
+    # off. ENABLE_EXTERNAL_APIS
+    # stays at the upstream
+    # default (true): when you
+    # use automatic flight
+    # fetching, the flight
+    # number / callsign you
+    # entered is sent to the
+    # adsbdb API
+    # (api.adsbdb.com) by your
+    # browser and by this
+    # container to look up the
+    # route; no other data is
+    # sent (disclosed in the
+    # .lang in all 26
+    # languages).
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - DATA_PATH=/data
+      - JETLOG_PORT=3000
+      - ENABLE_EXTERNAL_APIS=true
+      - USE_IPV6=false
+      - PUID=1000
+      - PGID=1000
+      - HOME=/tmp
+    user: "0:0"
+    # user: "0:0" is DELIBERATE
+    # for the start wrapper only:
+    # the wrapper must generate
+    # the secret key and initial
+    # password, seed the first
+    # admin user and chown the
+    # app data folder, then
+    # drops privileges with gosu
+    # to the unprivileged user
+    # 1000:1000 for Jetlog
+    # itself (the upstream
+    # entrypoint does the same
+    # PUID/PGID drop); the image
+    # ships with no User of its
+    # own and would otherwise
+    # run as root. This root
+    # exemption is disclosed in
+    # the .lang in all 26
+    # languages.
+    # Third-party API
+    # disclosure: automatic
+    # flight fetching sends the
+    # flight number / callsign
+    # you entered to the adsbdb
+    # API (api.adsbdb.com);
+    # airport and airline
+    # reference data is bundled
+    # in the image and your
+    # flight records otherwise
+    # stay on this NAS. This is
+    # disclosed in the .lang in
+    # all 26 languages.
+    # Wrapper: on first start
+    # only (no jetlog.db yet),
+    # generate a random
+    # 32-hex-character admin
+    # password into
+    # /config/initial-password.txt
+    # (mode 600) and seed the
+    # users table with user
+    # "admin" holding an Argon2
+    # hash of it, so Jetlog
+    # never creates its upstream
+    # default admin/admin
+    # account. Likewise a random
+    # SECRET_KEY is generated
+    # into /config/secret-key.txt
+    # (mode 600) if missing and
+    # exported from that file.
+    # Existing files and an
+    # existing database are
+    # never overwritten, so
+    # credentials survive
+    # recreation; change the
+    # password in Settings after
+    # first login. Verified
+    # live: the generated
+    # password logs in and
+    # admin/admin is rejected.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data /config
+        python3 - <<'PY'
+        import os, secrets, sqlite3
+        from argon2 import PasswordHasher
+        def gen(path, nbytes):
+            if not os.path.exists(path) or os.path.getsize(path) == 0:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write(secrets.token_hex(nbytes) + "\n")
+                os.chmod(path, 0o600)
+            with open(path) as f:
+                return f.read().strip()
+        gen("/config/secret-key.txt", 32)
+        if not os.path.exists("/data/jetlog.db"):
+            pw = gen("/config/initial-password.txt", 16)
+            con = sqlite3.connect("/data/jetlog.db")
+            con.execute("""CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL,
+                is_admin BIT NOT NULL DEFAULT 0,
+                last_login DATETIME,
+                created_on DATETIME NOT NULL DEFAULT current_timestamp)""")
+            con.execute("INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, 1)",
+                        ["admin", PasswordHasher().hash(pw)])
+            con.commit()
+            con.close()
+        PY
+        SECRET_KEY=$$(cat /config/secret-key.txt)
+        export SECRET_KEY
+        chown -R 1000:1000 /config
+        if [ "$$(stat -c %u /data)" != "1000" ]; then
+          chown -R 1000:1000 /data
+        fi
+        exec /usr/sbin/gosu 1000:1000 python3 -m uvicorn main:app --app-dir server --host 0.0.0.0 --port 3000 --root-path /
+    # Healthcheck: Jetlog's own
+    # unauthenticated /config
+    # endpoint must answer 200.
+    # curl ships in the image
+    # (verified live).
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/config"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18569
+    protocol: http
