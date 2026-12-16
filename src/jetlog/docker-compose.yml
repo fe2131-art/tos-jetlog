@@ -113,26 +113,21 @@ services:
       - PUID=1000
       - PGID=1000
       - HOME=/tmp
-    user: "0:0"
-    # user: "0:0" is DELIBERATE
-    # for the start wrapper only:
-    # the wrapper must generate
-    # the secret key and initial
-    # password, seed the first
-    # admin user and chown the
-    # app data folder, then
-    # drops privileges with gosu
-    # to the unprivileged user
-    # 1000:1000 for Jetlog
-    # itself (the upstream
-    # entrypoint does the same
-    # PUID/PGID drop); the image
-    # ships with no User of its
-    # own and would otherwise
-    # run as root. This root
-    # exemption is disclosed in
-    # the .lang in all 26
-    # languages.
+    user: "1000:1000"
+    # user: "1000:1000": the wrapper
+    # runs as uid 1000 directly
+    # (Docker starts the container
+    # as uid 1000), generates the
+    # secret key and initial
+    # password and seeds the first
+    # admin user as uid 1000, and
+    # Jetlog itself runs as uid
+    # 1000. The image ships with no
+    # User of its own; the upstream
+    # entrypoint (which would chown
+    # and drop with gosu when run as
+    # root) is replaced by this
+    # wrapper, so it never runs.
     # Third-party API
     # disclosure: automatic
     # flight fetching sends the
@@ -208,11 +203,7 @@ services:
         PY
         SECRET_KEY=$$(cat /config/secret-key.txt)
         export SECRET_KEY
-        chown -R 1000:1000 /config
-        if [ "$$(stat -c %u /data)" != "1000" ]; then
-          chown -R 1000:1000 /data
-        fi
-        exec /usr/sbin/gosu 1000:1000 python3 -m uvicorn main:app --app-dir server --host 0.0.0.0 --port 3000 --root-path /
+        exec python3 -m uvicorn main:app --app-dir server --host 0.0.0.0 --port 3000 --root-path /
     # Healthcheck: Jetlog's own
     # unauthenticated /config
     # endpoint must answer 200.
